@@ -21,8 +21,8 @@ export type Root = Array<{
     };
     cost_multiplier?: number;
   }>;
-  elo_direct?: number;
-  elo_thinking?: number;
+  /** Singularity Index by reasoning effort ("default" when there's no effort profile) */
+  si?: Record<string, number>;
   token_use_direct?: number;
   token_use_thinking?: number;
 }>;

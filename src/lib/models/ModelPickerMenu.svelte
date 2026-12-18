@@ -10,7 +10,7 @@
     selectModel,
   }: {
     bottomRight?: boolean;
-    modelsDisplayed: Array<{ name: string; pareto: boolean; cost: number; elo: number }>;
+    modelsDisplayed: Array<{ name: string; pareto: boolean; cost: number; score: number }>;
     thinking: 'only' | 'exclude' | undefined;
     choosingSince: number | undefined;
     selectModel: (name: string) => void;
@@ -57,7 +57,7 @@
   class:bottomRight
   transition:slide={{ duration: 500, easing: easeEmphasized }}
 >
-  {#each modelsDisplayed as { name, pareto, cost, elo } (name)}
+  {#each modelsDisplayed as { name, pareto, cost, score } (name)}
     {@const isThinking = name.endsWith(' Thinking')}
     {@const baseName = isThinking ? name.slice(0, -9) : name}
     {@const hidden = !showAll && !pareto}
@@ -66,7 +66,7 @@
         class="model m3-layer"
         class:non-pareto={!pareto}
         data-model={name}
-        style:--score="{Math.min(100, Math.max(0, (elo - 1327) / 2))}%"
+        style:--score="{Math.min(100, Math.max(0, (score - 135) * 2.5))}%"
       >
         <span>
           {baseName}

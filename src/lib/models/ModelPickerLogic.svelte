@@ -26,7 +26,7 @@
 
   type ChildrenProps = {
     model: string;
-    modelsDisplayed: Array<{ name: string; pareto: boolean; cost: number; elo: number }>;
+    modelsDisplayed: Array<{ name: string; pareto: boolean; cost: number; score: number }>;
     thinking: 'only' | 'exclude' | undefined;
     setThinking: (t: 'only' | 'exclude' | undefined) => void;
     selectModel: (name: string) => void;
@@ -58,7 +58,24 @@
   const BROKIE_URL =
     'https://raw.githubusercontent.com/trigonometry-app/brokierouter/refs/heads/main/models.json';
   const CACHE_KEY = 'models/brokierouter';
-  const DEFAULT_ELO = 1200;
+  // Scores are Singularity Index (ECI scale), by reasoning effort
+  const THINKING_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'];
+  // With no score at effort none, take the lowest score minus this.
+  // Where SI has both, none is a median 5.4 below high and 3 below the lowest effort.
+  const NONE_PENALTY = 5;
+  const isNonThinking = (effort?: string) =>
+    effort == null || effort === 'none' || effort === 'minimal';
+  const scoreAt = (si: Record<string, number>, effort?: string): number => {
+    const values = Object.values(si);
+    if (isNonThinking(effort)) return si.none ?? si.minimal ?? Math.min(...values) - NONE_PENALTY;
+    if (si[effort!] != null) return si[effort!];
+    const want = THINKING_ORDER.indexOf(effort!);
+    const nearest = THINKING_ORDER.filter((e) => si[e] != null).sort(
+      (a, b) =>
+        Math.abs(THINKING_ORDER.indexOf(a) - want) - Math.abs(THINKING_ORDER.indexOf(b) - want),
+    )[0];
+    return si[nearest] ?? si.default ?? Math.max(...values);
+  };
   const DEFAULT_TPS = 40;
   const DEFAULT_TTFB = 1000;
   const MAX_COMPLETION_COST_PER_MILLION = 20;
@@ -117,11 +134,13 @@
     const modelGroups: Record<string, Conn[]> = {};
     const modelStacks: Record<string, Conn[]> = {};
     const reasoningEffortsByGroup: Record<string, string[]> = {};
-    const resolvedElo: Record<string, number> = {};
+    const resolvedScore: Record<string, number> = {};
 
-    // Elo lookup from raw data
-    const eloRaw: Record<string, { d?: number; t?: number }> = {};
-    for (const m of brokieModels) eloRaw[m.name] = { d: m.elo_direct, t: m.elo_thinking };
+    const siByName: Record<string, Record<string, number>> = {};
+    for (const m of brokieModels) if (m.si && Object.keys(m.si).length) siByName[m.name] = m.si;
+    // Unscored models rank with the lowest score
+    const lowest = Math.min(...Object.values(siByName).flatMap((si) => Object.values(si)));
+    const defaultScore = Number.isFinite(lowest) ? lowest : 0;
 
     // Process all providers, filter inline
     const seenGroups = new Set<string>();
@@ -189,7 +208,7 @@
       }
     }
 
-    // Sort stacks, build secondary indexes, resolve elo — all in one loop
+    // Sort stacks, build secondary indexes — all in one loop
     for (const [name, conns] of Object.entries(modelStacks)) {
       conns.sort((a, b) => b.stackScore - a.stackScore);
       const top = conns[0];
@@ -207,16 +226,17 @@
       );
     }
 
+    // Score each group at the effort selectModel would pick
     for (const groupName of seenGroups) {
       const isThinking = groupName.endsWith(' Thinking');
       const base = isThinking ? groupName.slice(0, -' Thinking'.length) : groupName;
-      const { d, t } = eloRaw[base] ?? {};
-      resolvedElo[groupName] = isThinking
-        ? (t ?? d ?? DEFAULT_ELO)
-        : (d ?? (t != null ? t - 20 : DEFAULT_ELO));
+      const si = siByName[base];
+      const variants = modelGroups[groupName];
+      const effort = (variants.find((v) => v.specs.effort == 'medium') ?? variants[0]).specs.effort;
+      resolvedScore[groupName] = si ? scoreAt(si, effort) : defaultScore;
     }
 
-    return { connByName, modelGroups, modelStacks, reasoningEffortsByGroup, resolvedElo };
+    return { connByName, modelGroups, modelStacks, reasoningEffortsByGroup, resolvedScore };
   });
 
   let connByName = $derived(index.connByName);
@@ -251,7 +271,7 @@
   };
 
   let modelsDisplayed = $derived.by(() => {
-    const { modelGroups, modelStacks, resolvedElo } = index;
+    const { modelGroups, modelStacks, resolvedScore } = index;
 
     const entries = Object.keys(modelGroups)
       .filter((name) => {
@@ -265,34 +285,34 @@
         if (!stack?.length) return null;
         return {
           name: groupName,
-          elo: resolvedElo[groupName] ?? DEFAULT_ELO,
+          score: resolvedScore[groupName],
           speed: stack[0].specs.speed,
           cost: stack[0].specs.cost,
         };
       })
-      .filter(Boolean) as { name: string; elo: number; speed: number; cost: number }[];
+      .filter(Boolean) as { name: string; score: number; speed: number; cost: number }[];
 
-    // O(n log n) Pareto: sort by elo desc, sweep for min speed (lower = faster)
-    entries.sort((a, b) => b.elo - a.elo || a.speed - b.speed);
+    // O(n log n) Pareto: sort by score desc, sweep for min speed (lower = faster)
+    entries.sort((a, b) => b.score - a.score || a.speed - b.speed);
     const paretoSet = new Set<string>();
     let minSpeedAbove = Infinity;
     for (let i = 0; i < entries.length; ) {
-      const groupElo = entries[i].elo;
+      const groupScore = entries[i].score;
       const groupMinSpeed = entries[i].speed;
       if (groupMinSpeed < minSpeedAbove) {
         let j = i;
         while (
           j < entries.length &&
-          entries[j].elo === groupElo &&
+          entries[j].score === groupScore &&
           entries[j].speed === groupMinSpeed
         ) {
           paretoSet.add(entries[j].name);
           j++;
         }
       }
-      // Advance past entire elo group
+      // Advance past entire score group
       let j = i;
-      while (j < entries.length && entries[j].elo === groupElo) j++;
+      while (j < entries.length && entries[j].score === groupScore) j++;
       minSpeedAbove = Math.min(minSpeedAbove, groupMinSpeed);
       i = j;
     }
@@ -301,7 +321,7 @@
       console.table(
         entries
           .filter((e) => paretoSet.has(e.name))
-          .map((e) => ({ name: e.name, elo: e.elo, speed: +e.speed.toFixed(3), cost: e.cost })),
+          .map((e) => ({ name: e.name, score: e.score, speed: +e.speed.toFixed(3), cost: e.cost })),
       );
     }
 
@@ -309,7 +329,7 @@
       name: e.name,
       pareto: paretoSet.has(e.name),
       cost: e.cost,
-      elo: e.elo,
+      score: e.score,
     }));
   });
 
