@@ -29,6 +29,7 @@ jobs:
           OUTBOUND_AUTH: ${{ secrets.OUTBOUND_AUTH }}
           ORHC_KEY: ${{ secrets.ORHC_KEY }}
           PETITION_WEBHOOK: ${{ secrets.PETITION_WEBHOOK }}
+          SIGMOID_URL: ${{ secrets.SIGMOID_URL }}
       - name: Firebase
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:

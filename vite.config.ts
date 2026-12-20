@@ -29,5 +29,7 @@ export default defineConfig({
   ],
   define: {
     MONOIDENTITY_APP_ID: JSON.stringify('cosine'),
+    // kept out of the repo, like sigmoid keeps it out of its own
+    SIGMOID_URL: JSON.stringify(process.env.SIGMOID_URL ?? ''),
   },
 });
